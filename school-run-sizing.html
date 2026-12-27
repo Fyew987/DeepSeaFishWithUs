@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>School Run sizing: what changes when you size up</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --surface-1: #ffffff;
+  --text-primary: #191919;
+  --text-secondary: #666666;
+  --grid: #e6e6e6;
+  --axis: #bdbdbd;
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --highlight: #f4f4f4;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --surface-1: #191919;
+    --text-primary: #efefef;
+    --text-secondary: #9c9c9c;
+    --grid: #2e2e2e;
+    --axis: #4a4a4a;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+    --highlight: #232323;
+  }
+}
+html, body { margin: 0; }
+body { font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.viz-root { background: var(--surface-1); color: var(--text-primary); padding: 16px; max-width: 760px; margin: 0 auto; }
+h1 { font-size: 18px; margin: 0 0 4px; }
+.sub { color: var(--text-secondary); font-size: 13px; margin: 0 0 12px; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; margin: 0 0 6px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+svg { width: 100%; height: auto; display: block; overflow: visible; }
+.tick { fill: var(--text-secondary); font-size: 12px; }
+.lbl { fill: var(--text-primary); font-size: 12px; }
+.rec { fill: var(--text-primary); font-size: 12px; font-weight: 600; }
+#tip { position: fixed; pointer-events: none; background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--axis);
+  border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.15); display: none; z-index: 5; min-width: 170px; }
+#tip b { display: block; margin-bottom: 4px; }
+#tip .row { display: flex; justify-content: space-between; gap: 12px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 14px; }
+th, td { padding: 6px 6px; border-bottom: 1px solid var(--grid); text-align: right; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--text-secondary); font-weight: 600; }
+tr.recommended td { font-weight: 600; }
+.notes { color: var(--text-secondary); font-size: 12px; margin-top: 12px; }
+.notes li { margin-bottom: 4px; }
+</style>
+</head>
+<body>
+<div class="viz-root">
+  <h1>School Run (DAX, stop &amp; reverse + adds): sizing up</h1>
+  <p class="sub">Return and worst drop for each risk level, as % of the account. From the backtest: +80R last year, +125R the year before, worst drop 44R. Simple (not compounded). £ figures on a £1,900 account.</p>
+  <div class="legend" aria-hidden="true">
+    <span><i class="sw" style="background:var(--series-1)"></i>Last year (+80R)</span>
+    <span><i class="sw" style="background:var(--series-2)"></i>Year before (+125R)</span>
+    <span><i class="sw" style="background:var(--series-3)"></i>Worst drop (−44R)</span>
+  </div>
+  <svg id="chart" role="img" aria-label="Grouped bar chart of yearly return and worst drop by risk per position"></svg>
+  <div id="tip"></div>
+
+  <table>
+    <thead><tr><th>Risk per position</th><th>£ per R</th><th>Last year</th><th>Year before</th><th>Worst drop</th><th>Worst normal day (−2R)</th></tr></thead>
+    <tbody id="tbody"></tbody>
+  </table>
+
+  <ul class="notes">
+    <li><b>0.25%</b> is the recommended level. On £1,900 the smallest DAX size (0.1 lots) already works out at about 0.27% on a typical 60-point bar.</li>
+    <li>Return and drop grow together. Doubling the risk doubles both, so at 1% the worst drop in the test is 44% of the account, and at 2% it is 88%.</li>
+    <li>Drops hurt more than the bars show: after a 44% fall you need +79% to get back to where you were.</li>
+    <li>These are backtest numbers on 1-minute prices. Real fills on stops, reversals and adds slip, so expect less.</li>
+  </ul>
+</div>
+<script>
+const BAL = 1900;
+const levels = [0.25, 0.5, 0.75, 1, 1.5, 2];
+const R = { last: 80, before: 125, drop: -44 };
+const series = [
+  { key: 'last', name: 'Last year', color: 'var(--series-1)' },
+  { key: 'before', name: 'Year before', color: 'var(--series-2)' },
+  { key: 'drop', name: 'Worst drop', color: 'var(--series-3)' },
+];
+const pct = (r, risk) => r * risk;
+const money = (p) => (p < 0 ? '−£' : '+£') + Math.abs(Math.round(BAL * p / 100)).toLocaleString('en-GB');
+const fmtPct = (p) => (p < 0 ? '−' : '+') + Math.abs(p).toFixed(0) + '%';
+
+const svg = document.getElementById('chart');
+const W = Math.max(340, Math.min(720, svg.parentElement.clientWidth - 32)), H = W < 500 ? 380 : 400, m = { l: 46, r: 4, t: 18, b: 44 };
+svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+const yMin = -100, yMax = 260;
+const y = (v) => m.t + (yMax - v) / (yMax - yMin) * (H - m.t - m.b);
+const groupW = (W - m.l - m.r) / levels.length;
+const barW = Math.min(26, (groupW - 10) / 3);
+const ns = 'http://www.w3.org/2000/svg';
+const el = (tag, attrs, text) => { const e = document.createElementNS(ns, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; svg.appendChild(e); return e; };
+
+for (let v = -100; v <= 250; v += 50) {
+  el('line', { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: v === 0 ? 'var(--axis)' : 'var(--grid)', 'stroke-width': v === 0 ? 1.5 : 1 });
+  el('text', { x: m.l - 6, y: y(v) + 4, 'text-anchor': 'end', class: 'tick' }, (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v) + '%');
+}
+const tip = document.getElementById('tip');
+levels.forEach((risk, i) => {
+  const gx = m.l + i * groupW;
+  const hl = el('rect', { x: gx + 2, y: m.t, width: groupW - 4, height: H - m.t - m.b, fill: 'var(--highlight)', opacity: 0 });
+  const x0 = gx + (groupW - (3 * barW + 2 * 2)) / 2;
+  series.forEach((s, j) => {
+    const v = pct(R[s.key], risk);
+    const top = Math.min(y(v), y(0)), h = Math.abs(y(v) - y(0));
+    const r = Math.min(4, h / 2);
+    const x = x0 + j * (barW + 2);
+    // rounded on the data end only, square on the zero line
+    const d = v >= 0
+      ? `M${x},${y(0)} V${top + r} Q${x},${top} ${x + r},${top} H${x + barW - r} Q${x + barW},${top} ${x + barW},${top + r} V${y(0)} Z`
+      : `M${x},${y(0)} V${top + h - r} Q${x},${top + h} ${x + r},${top + h} H${x + barW - r} Q${x + barW},${top + h} ${x + barW},${top + h - r} V${y(0)} Z`;
+    el('path', { d, fill: s.color });
+  });
+  const isRec = risk === 0.25;
+  el('text', { x: gx + groupW / 2, y: H - m.b + 18, 'text-anchor': 'middle', class: isRec ? 'rec' : 'tick' }, risk + '%' + (isRec ? ' ★' : ''));
+  // direct labels on the extremes only
+  if (risk === 0.25 || risk === 1 || risk === 2) {
+    el('text', { x: x0 + 1.5 * barW + 2, y: y(pct(R.before, risk)) - 6, 'text-anchor': 'middle', class: 'lbl' }, fmtPct(pct(R.before, risk)));
+    el('text', { x: x0 + 2.5 * barW + 4, y: y(pct(R.drop, risk)) + 14, 'text-anchor': 'middle', class: 'lbl' }, fmtPct(pct(R.drop, risk)));
+  }
+  const hit = el('rect', { x: gx, y: m.t, width: groupW, height: H - m.t - m.b + 24, fill: 'transparent' });
+  const show = (ev) => {
+    hl.setAttribute('opacity', 1);
+    tip.innerHTML = `<b>${risk}% risk per position · £${(BAL * risk / 100).toFixed(2)} per R</b>` +
+      series.map((s) => { const p = pct(R[s.key], risk); return `<div class="row"><span><i class="sw" style="background:${s.color};width:8px;height:8px"></i> ${s.name}</span><span>${fmtPct(p)} (${money(p)})</span></div>`; }).join('');
+    tip.style.display = 'block';
+    const px = (ev.touches ? ev.touches[0].clientX : ev.clientX), py = (ev.touches ? ev.touches[0].clientY : ev.clientY);
+    tip.style.left = Math.min(px + 12, window.innerWidth - tip.offsetWidth - 8) + 'px';
+    tip.style.top = Math.max(8, py - tip.offsetHeight - 12) + 'px';
+  };
+  const hide = () => { hl.setAttribute('opacity', 0); tip.style.display = 'none'; };
+  hit.addEventListener('mousemove', show); hit.addEventListener('mouseleave', hide);
+  hit.addEventListener('touchstart', show, { passive: true }); hit.addEventListener('touchend', () => setTimeout(hide, 1500));
+});
+el('text', { x: m.l + (W - m.l - m.r) / 2, y: H - 6, 'text-anchor': 'middle', class: 'tick' }, 'Risk per position (★ = recommended)');
+
+document.getElementById('tbody').innerHTML = levels.map((risk) => {
+  const c = (r) => `${fmtPct(r * risk)} <span style="color:var(--text-secondary);white-space:nowrap">(${money(r * risk)})</span>`;
+  return `<tr class="${risk === 0.25 ? 'recommended' : ''}"><td>${risk}%${risk === 0.25 ? ' ★' : ''}</td><td>£${(BAL * risk / 100).toFixed(2)}</td><td>${c(R.last)}</td><td>${c(R.before)}</td><td>${c(R.drop)}</td><td>${c(-2)}</td></tr>`;
+}).join('');
+</script>
+</body>
+</html>
